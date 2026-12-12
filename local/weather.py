@@ -79,39 +79,31 @@ class Weather:
             if recently_checked:
                 return temperature
 
-        response = self.pool_manager.request("GET", "https://nw3weather.co.uk/wxdataday.php?vartype=pond")
+        # Use yesterday's daily report: the yearly table (wxdataday.php)
+        # omits the current month, so it has no data for most of each month.
+        yesterday = self.now - timedelta(days=1)
+        query = urlencode(
+            {"year": yesterday.year, "month": yesterday.month, "day": yesterday.day}
+        )
+        response = self.pool_manager.request(
+            "GET", f"https://nw3weather.co.uk/wxhistday.php?{query}"
+        )
         data = response.data.decode("utf-8")
         if response.status != 200:
-            print(f"Error: {response.status}")
-            print(data)
+            print(f"Pond temperature error: {response.status}")
             return 99
 
-        yesterday = self.now - timedelta(days=1)
-        row_pattern = (
-            r'<div\b[^>]*\bclass="[^"]*\bdd-row\b[^"]*"[^>]*>\s*'
-            r'<div\b[^>]*\bclass="[^"]*\bdd-day\b[^"]*"[^>]*>\s*'
-            rf"{yesterday.day}\s*</div>(.*?)</div>\s*</div>"
+        match = re.search(
+            r"Pond Temperature\s*</td>\s*<td\b[^>]*>\s*(-?\d+(?:\.\d+)?)",
+            data,
         )
-        row = re.search(row_pattern, data, flags=re.DOTALL)
-        if row is None:
+        if match is None:
+            print(f"Pond temperature not found for {yesterday.date()}")
             return 99
 
-        cells = re.findall(
-            r'<div\b[^>]*\bclass="[^"]*\bdd-cell\b[^"]*"[^>]*>(.*?)</div>',
-            row.group(1),
-            flags=re.DOTALL,
-        )
-        if len(cells) < yesterday.month:
-            return 99
-
-        target_cell = cells[yesterday.month - 1]
-        value = re.sub('<[^<]+?>', '', target_cell).replace('&nbsp;', '').strip()
-        if value and value != "-":
-            temperature = round(float(value))
-            self.cache.save(temperature, key)
-            return temperature
-
-        return 99
+        temperature = round(float(match.group(1)))
+        self.cache.save(temperature, key)
+        return temperature
 
     def _draw_header(self, image):
         text = "Weather"
